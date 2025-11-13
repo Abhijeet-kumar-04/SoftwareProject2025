@@ -1,0 +1,159 @@
+const User = require("../models/user.model");
+const Team = require("../models/team.model");
+const Admin = require("../models/admin.model");
+const Invite = require("../models/invite.model");
+
+exports.getStats = async (req, res) => {
+  try {
+    const totalUsers = await User.countDocuments();
+    const totalTeams = await Team.countDocuments();
+    const totalInvites = await Invite.countDocuments({ status: "pending" });
+    const acceptedInvites = await Invite.countDocuments({ status: "accepted" });
+
+    const recentUsers = await User.find()
+      .select("name email createdAt")
+      .sort({ createdAt: -1 })
+      .limit(5);
+
+    const recentTeams = await Team.find()
+      .select("name members createdAt")
+      .sort({ createdAt: -1 })
+      .limit(5);
+
+    res.json({
+      stats: {
+        totalUsers,
+        totalTeams,
+        totalInvites,
+        acceptedInvites,
+      },
+      recentUsers,
+      recentTeams,
+    });
+  } catch (err) {
+    console.error("getStats error:", err);
+    res.status(500).json({ error: err.message });
+  }
+};
+
+exports.getAllUsers = async (req, res) => {
+  try {
+    const page = parseInt(req.query.page) || 1;
+    const limit = 10;
+    const skip = (page - 1) * limit;
+
+    const users = await User.find()
+      .select("-passwordHash")
+      .populate("team")
+      .limit(limit)
+      .skip(skip)
+      .sort({ createdAt: -1 });
+
+    const total = await User.countDocuments();
+
+    res.json({
+      users,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
+    });
+  } catch (err) {
+    console.error("getAllUsers error:", err);
+    res.status(500).json({ error: err.message });
+  }
+};
+
+exports.getAllTeams = async (req, res) => {
+  try {
+    const page = parseInt(req.query.page) || 1;
+    const limit = 10;
+    const skip = (page - 1) * limit;
+
+    const teams = await Team.find()
+      .populate("leader", "name email")
+      .populate("members.user", "name email")
+      .limit(limit)
+      .skip(skip)
+      .sort({ createdAt: -1 });
+
+    const total = await Team.countDocuments();
+
+    res.json({
+      teams,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
+    });
+  } catch (err) {
+    console.error("getAllTeams error:", err);
+    res.status(500).json({ error: err.message });
+  }
+};
+
+exports.getPendingInvites = async (req, res) => {
+  try {
+    const invites = await Invite.find({ status: "pending" })
+      .populate("team", "name")
+      .populate("from", "name email")
+      .populate("to", "name email")
+      .sort({ createdAt: -1 });
+
+    res.json({ invites });
+  } catch (err) {
+    console.error("getPendingInvites error:", err);
+    res.status(500).json({ error: err.message });
+  }
+};
+
+exports.deleteUser = async (req, res) => {
+  try {
+    const { userId } = req.body;
+
+    const user = await User.findByIdAndDelete(userId);
+    if (!user) return res.status(404).json({ error: "User not found" });
+
+    res.json({ ok: true, message: "User deleted" });
+  } catch (err) {
+    console.error("deleteUser error:", err);
+    res.status(500).json({ error: err.message });
+  }
+};
+
+exports.deleteTeam = async (req, res) => {
+  try {
+    const { teamId } = req.body;
+
+    const team = await Team.findByIdAndDelete(teamId);
+    if (!team) return res.status(404).json({ error: "Team not found" });
+
+    await User.updateMany({ team: teamId }, { team: null });
+
+    res.json({ ok: true, message: "Team deleted" });
+  } catch (err) {
+    console.error("deleteTeam error:", err);
+    res.status(500).json({ error: err.message });
+  }
+};
+
+exports.updateUserRole = async (req, res) => {
+  try {
+    const { userId, role } = req.body;
+
+    const admin = await Admin.findOneAndUpdate(
+      { user: userId },
+      { role },
+      { upsert: true, new: true }
+    );
+
+    res.json({ ok: true, admin });
+  } catch (err) {
+    console.error("updateUserRole error:", err);
+    res.status(500).json({ error: err.message });
+  }
+};
